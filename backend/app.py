@@ -6375,13 +6375,22 @@ def ytdlp_version():
 
 @app.route("/ytdlp/update", methods=["POST"])
 def ytdlp_update():
+    # yt-dlp is pip-installed in the image, so `yt-dlp -U` refuses to update
+    # itself ("You installed yt-dlp with pip ... Use that to update").
     try:
+        before = subprocess.run(["yt-dlp", "--version"], capture_output=True, text=True, timeout=10).stdout.strip()
         result = subprocess.run(
-            ["yt-dlp", "-U"],
-            capture_output=True, text=True, timeout=60
+            [sys.executable, "-m", "pip", "install", "--upgrade", "--quiet",
+             "--disable-pip-version-check", "--root-user-action=ignore",
+             "yt-dlp", "bgutil-ytdlp-pot-provider"],
+            capture_output=True, text=True, timeout=300
         )
-        output = result.stdout + result.stderr
-        return jsonify({"status": "ok", "output": output.strip()})
+        after = subprocess.run(["yt-dlp", "--version"], capture_output=True, text=True, timeout=10).stdout.strip()
+        output = (result.stdout + result.stderr).strip()
+        if result.returncode != 0:
+            return jsonify({"error": output or f"pip exited with code {result.returncode}"}), 500
+        summary = f"Updated yt-dlp {before} → {after}" if after != before else f"yt-dlp {after} is already the latest version"
+        return jsonify({"status": "ok", "output": "\n".join(filter(None, [summary, output]))})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 

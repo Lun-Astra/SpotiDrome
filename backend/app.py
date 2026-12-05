@@ -2984,7 +2984,14 @@ def _is_edition_sibling_pair(path_a, path_b):
     if folder_a == folder_b:
         return False  # same album folder — an ordinary duplicate, not this case
     base_a, base_b = _edition_base_name(folder_a), _edition_base_name(folder_b)
-    return bool(base_a) and base_a.lower() == base_b.lower()
+    if base_a and base_a.lower() == base_b.lower():
+        return True
+    # A single next to the full album Consolidate Editions copied its song
+    # into (#13): one of the two folders is named after the song itself.
+    # Files are named "Artist - Title.ext", so the title is after the first " - ".
+    stem = os.path.splitext(os.path.basename(path_a))[0]
+    title = _single_title_key(stem.split(" - ", 1)[1]) if " - " in stem else ""
+    return bool(title) and title in (_single_album_key(folder_a), _single_album_key(folder_b))
 
 def scan_and_dedupe_remote(ssh_cfg, nd_cfg):
     """Find files sharing the same source YouTube video ID (from the comment tag)
@@ -5086,6 +5093,91 @@ def find_edition_families(albums):
         groups.setdefault(key, set()).add(name)
     return {k: v for k, v in groups.items() if len(v) > 1}
 
+# A song first downloaded from its single (Spotify tags it with the single's
+# own album, e.g. "Numb") sits in its own little album next to the full one
+# ("Meteora"), so the full album misses it. Consolidate Editions treats such a
+# single as one more edition of the album it's on, so the album gets its own
+# copy of the song (issue #13). Same rule as editions: copy, never move.
+SINGLE_MAX_TRACKS = 3
+_SINGLE_TAIL_RE = re.compile(r"\s*(?:[-–—]\s*(?:single|ep)|[\(\[](?:single|ep)[\)\]])\s*$", re.I)
+_SINGLE_VERSION_RE = re.compile(r"\s*(?:[-–—]\s*single\s+version|[\(\[]single\s+version[\)\]])\s*$", re.I)
+
+def _single_title_key(title):
+    """Title as a single and its album both spell it: no "(feat. …)",
+    "(Single Version)" or punctuation. "(Remix)", "(Live)", "(Acoustic)",
+    "(Sped Up)" and such stay in, so those never match the album song."""
+    return _normalize_title(_SINGLE_VERSION_RE.sub("", (title or "").strip()))
+
+def _single_album_key(album):
+    """ "Numb - Single" / "Numb (Deluxe)" -> the key of the song it's named after."""
+    return _single_title_key(edition_base(_SINGLE_TAIL_RE.sub("", (album or "").strip())))
+
+def find_singles(albums, songs):
+    """[(album, [its songs])] for every library album that looks like a single:
+    at most SINGLE_MAX_TRACKS songs, one of them named like the album itself.
+    That second rule keeps out a full album of which only a few songs were
+    downloaded (unless its title song is one of them, which is harmless: it is
+    then only grouped with an album that really has the same song)."""
+    by_album = {}
+    for s in songs:
+        by_album.setdefault(s.get("albumId"), []).append(s)
+    singles = []
+    for a in albums:
+        tracks = by_album.get(a.get("id"), [])
+        if not tracks or max(len(tracks), a.get("songCount") or 0) > SINGLE_MAX_TRACKS:
+            continue
+        key = _single_album_key(a.get("name"))
+        if key and any(_single_title_key(t.get("title")) == key for t in tracks):
+            singles.append((a, tracks))
+    return singles
+
+def _single_on_tracklist(single_songs, tracklist):
+    """The single's song that is also on tracklist ([{'title', 'duration_sec'}]):
+    the same title (see _single_title_key) and about the same length, since a
+    radio edit or an album intro makes it a different recording. None if not."""
+    for s in single_songs:
+        key = _single_title_key(s.get("title"))
+        for t in tracklist:
+            if key and _single_title_key(t["title"]) == key and \
+                    _duration_close(s.get("duration") or 0, t["duration_sec"]):
+                return s
+    return None
+
+def add_singles_to_families(families, singles, albums, songs, spotify_tracklist=None):
+    """Puts each single into the edition family of every full album by the
+    same album artist that has its song: on the album in the library, else on
+    the album's Spotify tracklist (spotify_tracklist(artist, name) -> tracklist
+    or None; that covers the album copy never having been downloaded).
+    Changes families in place; returns [(artist, single name, album name)]."""
+    single_ids = {a.get("id") for a, _ in singles}
+    songs_by_album = {}
+    for s in songs:
+        songs_by_album.setdefault(s.get("albumId"), []).append(s)
+    albums_by_artist = {}
+    for a in albums:
+        if a.get("id") not in single_ids:
+            albums_by_artist.setdefault((a.get("artist") or "").strip(), []).append(a)
+
+    matches = []
+    for single, tracks in singles:
+        artist, single_name = (single.get("artist") or "").strip(), (single.get("name") or "").strip()
+        if not artist or not single_name:
+            continue
+        for album in albums_by_artist.get(artist, []):
+            album_name = (album.get("name") or "").strip()
+            if not album_name or album_name.lower() == single_name.lower():
+                continue
+            in_library = [{"title": s.get("title"), "duration_sec": s.get("duration") or 0}
+                          for s in songs_by_album.get(album.get("id"), [])]
+            if not _single_on_tracklist(tracks, in_library):
+                tracklist = spotify_tracklist(artist, album_name) if spotify_tracklist else None
+                if not tracklist or not _single_on_tracklist(tracks, tracklist):
+                    continue
+            family = families.setdefault((artist, _edition_base_name(album_name)), {album_name})
+            family.add(single_name)
+            matches.append((artist, single_name, album_name))
+    return matches
+
 # A split caused by an *inconsistent album-artist tag* looks identical to a
 # genuine multi-edition split in Navidrome's UI, but has nothing to do with
 # edition suffixes — it's the same physical release, same folder, same
@@ -5370,11 +5462,30 @@ def consolidate_editions_worker(job_id):
             break
         offset += 500
 
+    # Each Spotify lookup once per run: the singles check and the editions
+    # below often ask for the same album.
+    spotify_lookups = {}
+    def spotify_edition(artist, name):
+        if (artist, name) not in spotify_lookups:
+            spotify_lookups[(artist, name)] = _find_spotify_edition_tracklist(sp, artist, name)
+        return spotify_lookups[(artist, name)]
+
     families = find_edition_families(all_albums)
+    split_editions = len(families)
+    singles = find_singles(all_albums, all_songs)
+    single_matches = []
+    if singles:
+        with job_lock:
+            jobs[job_id]["current_track"] = f"Checking {len(singles)} single(s) against the full albums…"
+        single_matches = add_singles_to_families(families, singles, all_albums, all_songs,
+                                                 lambda artist, name: spotify_edition(artist, name)[1])
     with job_lock:
         jobs[job_id]["total"] = len(families)
         jobs[job_id]["log"].append(
-            f"ℹ Found {len(all_albums)} album(s), {len(families)} look like a split edition")
+            f"ℹ Found {len(all_albums)} album(s), {split_editions} look like a split edition, "
+            f"{len(single_matches)} single(s) belong on a full album")
+        for artist, single_name, album_name in single_matches:
+            jobs[job_id]["log"].append(f"💿 {artist} — single \"{single_name}\" is on \"{album_name}\"")
 
     if not families:
         with job_lock:
@@ -5383,9 +5494,13 @@ def consolidate_editions_worker(job_id):
             save_jobs()
         return
 
-    songs_by_artist = {}
+    songs_by_artist, songs_by_album = {}, {}
     for s in all_songs:
         songs_by_artist.setdefault((s.get("artist") or "").strip(), []).append(s)
+        songs_by_album.setdefault(s.get("albumId"), []).append(s)
+    album_ids = {}
+    for a in all_albums:
+        album_ids.setdefault(((a.get("artist") or "").strip(), (a.get("name") or "").strip()), []).append(a.get("id"))
 
     consolidated_total = missing_total = unresolved = 0
     touched_any = False
@@ -5401,7 +5516,12 @@ def consolidate_editions_worker(job_id):
                 jobs[job_id]["log"].append(f"⏭ Skipped: {artist} — {base}")
             continue
 
-        candidates = songs_by_artist.get(artist, [])
+        # The family is keyed by album artist; a single's song is often credited
+        # "Artist, Guest", so the family's own albums' songs count as well.
+        candidates = list(songs_by_artist.get(artist, []))
+        seen = {s.get("id") for s in candidates}
+        candidates += [s for name in raw_names for album_id in album_ids.get((artist, name), [])
+                       for s in songs_by_album.get(album_id, []) if s.get("id") not in seen]
         # Every edition actually present in the library is a real,
         # separate release worth having complete in its own right — a
         # Deluxe edition existing doesn't make the original release stop
@@ -5410,7 +5530,7 @@ def consolidate_editions_worker(job_id):
         # than moving it — the original never loses tracks just because
         # they're also needed somewhere else.
         for edition_name in sorted(raw_names):
-            canonical_name, tracklist, cover_url = _find_spotify_edition_tracklist(sp, artist, edition_name)
+            canonical_name, tracklist, cover_url = spotify_edition(artist, edition_name)
             if not tracklist:
                 with job_lock:
                     jobs[job_id]["log"].append(f"? {artist} — {edition_name}: no confident Spotify match, leaving as-is")

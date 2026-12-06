@@ -5143,6 +5143,10 @@ def _single_on_tracklist(single_songs, tracklist):
                 return s
     return None
 
+_NOT_A_HOME_ALBUM_RE = re.compile(
+    r"\b(?:greatest\s+hits|best\s+of|the\s+best|collection|anthology|compilation|essentials?|"
+    r"remix(?:es|ed)?|mixes|\d{4}\s*[-–—]\s*\d{4})\b", re.I)
+
 def add_singles_to_families(families, singles, albums, songs, spotify_tracklist=None):
     """Puts each single into the edition family of every full album by the
     same album artist that has its song: on the album in the library, else on
@@ -5166,6 +5170,11 @@ def add_singles_to_families(families, singles, albums, songs, spotify_tracklist=
         for album in albums_by_artist.get(artist, []):
             album_name = (album.get("name") or "").strip()
             if not album_name or album_name.lower() == single_name.lower():
+                continue
+            # Best-ofs, remix releases and an EP named after the same song
+            # ("Bills" vs "Bills - EP") aren't the album the song belongs to.
+            if _NOT_A_HOME_ALBUM_RE.search(album_name) or \
+                    _single_album_key(album_name) == _single_album_key(single_name):
                 continue
             in_library = [{"title": s.get("title"), "duration_sec": s.get("duration") or 0}
                           for s in songs_by_album.get(album.get("id"), [])]

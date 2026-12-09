@@ -77,8 +77,9 @@ SESSION_TTL_SEC  = 30 * 24 * 3600
 LAST_SEEN_WRITE_SEC = 300   # don't rewrite the store on every single request
 
 # What an API key may call, per scope. "lunadrome" is what LunaDrome needs:
-# search, album lookup, YT Music downloads and following its jobs - it can't
-# change settings, delete tracks or mint keys. "full" is everything the web
+# search, album lookup, YT Music downloads and following its jobs, and replacing
+# a wrong song with a link picked in the app (/track/flag-wrong) - it can't
+# change settings, delete other tracks or mint keys. "full" is everything the web
 # UI can do except managing API keys (that always needs a real login).
 API_KEY_SCOPES = {
     "lunadrome": {
@@ -96,6 +97,7 @@ API_KEY_SCOPES = {
         ("GET", "/discover"),
         ("POST", "/discover/run"),
         ("POST", "/discover/feedback"),
+        ("POST", "/track/flag-wrong"),
     },
     "full": None,  # None = every route
 }

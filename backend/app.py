@@ -5354,7 +5354,8 @@ def _find_spotify_edition_tracklist(sp, artist, edition_name):
         images = sorted(best.get("images") or [], key=lambda im: im.get("width") or 0, reverse=True)
         cover_url = images[0]["url"] if images else None
         return (best["name"],
-                [{"title": t["name"], "duration_sec": t["duration_ms"] / 1000} for t in tracks],
+                [{"title": t["name"], "duration_sec": t["duration_ms"] / 1000,
+                  "track_number": t.get("track_number"), "disc_number": t.get("disc_number")} for t in tracks],
                 cover_url)
     except Exception as e:
         print(f"[editions] Spotify lookup failed for {artist} / {edition_name}: {e}", file=sys.stderr)
@@ -5548,11 +5549,18 @@ def consolidate_editions_worker(job_id):
                 unresolved += 1
                 continue
 
-            copies, missing = [], []
+            copies, missing, renumber = [], [], []
             for track in tracklist:
-                # Already sitting correctly under this edition? Nothing to do.
-                if any(s.get("album") == canonical_name and _title_ok(s.get("title", ""), track["title"])
-                       for s in candidates):
+                # Already sitting correctly under this edition? Nothing to do,
+                # unless it carries another track number (a copy from its
+                # single made before #14 kept the single's "1").
+                present = next((s for s in candidates
+                                if s.get("album") == canonical_name and _title_ok(s.get("title", ""), track["title"])), None)
+                if present:
+                    # Same length too: two songs on one album can share a title.
+                    if (track.get("track_number") and present.get("track") != track["track_number"]
+                            and _duration_close(present.get("duration") or 0, track["duration_sec"])):
+                        renumber.append({"song": present, "track": track})
                     continue
                 # Otherwise, a copy under some sibling edition that can be
                 # copied in — duration has to agree too, since two
@@ -5562,26 +5570,28 @@ def consolidate_editions_worker(job_id):
                                and _title_ok(s.get("title", ""), track["title"])
                                and _duration_close(s.get("duration") or 0, track["duration_sec"])), None)
                 if source:
-                    copies.append({"song": source, "title": track["title"]})
+                    copies.append({"song": source, "title": track["title"], "track": track})
                 else:
                     missing.append(track["title"])
 
-            if not copies and not missing:
+            if not copies and not missing and not renumber:
                 with job_lock:
                     jobs[job_id]["log"].append(f"✓ {artist} — {canonical_name}: already complete")
 
-            if copies:
-                ids = [c["song"]["id"] for c in copies]
+            if copies or renumber:
+                ids = [c["song"]["id"] for c in copies + renumber]
                 real_paths = _nd_real_paths(ssh_cfg, ids)
 
                 new_dir = f"{ssh_cfg['music_path']}/{sanitize(canonical_name)}"
                 batch = []
-                for c in copies:
+                for c in copies + renumber:
                     real_path = real_paths.get(c["song"]["id"])
                     if not real_path:
                         continue
                     old_full = real_path if real_path.startswith("/") else f"{ssh_cfg['music_path']}/{real_path}"
-                    batch.append({"old": old_full, "new_dir": new_dir, "new_album": canonical_name})
+                    batch.append({"old": old_full, "new_dir": new_dir, "new_album": canonical_name,
+                                  "track": c["track"].get("track_number"), "disc": c["track"].get("disc_number"),
+                                  "renumber": c in renumber})
 
                 if batch:
                     script_cmd = _ssh_cmd(ssh_cfg,
@@ -5591,13 +5601,18 @@ def consolidate_editions_worker(job_id):
                         outcomes = json.loads(result.stdout.strip())
                     except Exception:
                         outcomes = []
-                    ok_count = sum(1 for o in outcomes if o.get("ok"))
+                    ok_count = sum(1 for o in outcomes if o.get("ok") and not o.get("renumbered"))
+                    renumbered = sum(1 for o in outcomes if o.get("renumbered"))
                     consolidated_total += ok_count
-                    touched_any = touched_any or ok_count > 0
+                    touched_any = touched_any or ok_count > 0 or renumbered > 0
                     with job_lock:
-                        jobs[job_id]["log"].append(
-                            f"🔀 {artist} — {canonical_name}: copied {ok_count}/{len(batch)} track(s) in "
-                            f"from elsewhere in the library (originals left in place)")
+                        if copies:
+                            jobs[job_id]["log"].append(
+                                f"🔀 {artist} — {canonical_name}: copied {ok_count}/{len(copies)} track(s) in "
+                                f"from elsewhere in the library (originals left in place)")
+                        if renumber:
+                            jobs[job_id]["log"].append(
+                                f"🔢 {artist} — {canonical_name}: fixed the track number of {renumbered}/{len(renumber)} song(s)")
 
             if missing:
                 missing_total += len(missing)
@@ -5647,13 +5662,38 @@ def consolidate_editions_worker(job_id):
 _CONSOLIDATE_REMOTE_SCRIPT = r'''
 import json, os, shutil, sys
 from mutagen.flac import FLAC
-from mutagen.id3 import ID3, TALB, error as ID3Error
+from mutagen.id3 import ID3, TALB, TRCK, TPOS, error as ID3Error
 
 # COPY, never move or retag in place — the source file (and whichever
 # edition it already belongs to) is left completely untouched. A track
 # needed on more than one real edition genuinely exists on both, exactly
 # as it does on Spotify itself; consolidating one edition must never come
 # at the cost of another edition losing a track it's also supposed to have.
+#
+# The copy takes the album's own track/disc number (#14: a song copied in from
+# its single kept the single's "1" and sorted to the top of the album). An
+# entry with "renumber" is a song already on this album with the wrong number:
+# only that file's numbers change, in place.
+def set_numbers(path, ext, m):
+    track, disc = m.get("track"), m.get("disc")
+    if not track:
+        return
+    if ext == ".flac":
+        tags = FLAC(path)
+        tags["tracknumber"] = [str(track)]
+        if disc:
+            tags["discnumber"] = [str(disc)]
+        tags.save()
+    else:
+        try:
+            tags = ID3(path)
+        except ID3Error:
+            tags = ID3()
+        tags["TRCK"] = TRCK(encoding=3, text=str(track))
+        if disc:
+            tags["TPOS"] = TPOS(encoding=3, text=str(disc))
+        tags.save(path)
+
 copies = json.loads(sys.argv[1])
 results = []
 for m in copies:
@@ -5662,6 +5702,10 @@ for m in copies:
         ext = os.path.splitext(old)[1].lower()
         if ext not in (".flac", ".mp3"):
             results.append({"old": old, "ok": False, "error": "unsupported format"})
+            continue
+        if m.get("renumber"):
+            set_numbers(old, ext, m)
+            results.append({"old": old, "ok": True, "renumbered": True})
             continue
         os.makedirs(m["new_dir"], exist_ok=True)
         new_path = os.path.join(m["new_dir"], os.path.basename(old))
@@ -5686,6 +5730,7 @@ for m in copies:
                 tags = ID3()
             tags["TALB"] = TALB(encoding=3, text=m["new_album"])
             tags.save(new_path)
+        set_numbers(new_path, ext, m)
         results.append({"old": old, "new": new_path, "ok": True})
     except Exception as e:
         results.append({"old": old, "ok": False, "error": str(e)[:200]})

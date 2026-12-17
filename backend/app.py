@@ -6727,8 +6727,15 @@ def _download_and_replace_track(artist, title, album, album_artist, duration_ms,
     # it before uploading the new one (only now that the download worked, so
     # a failed one keeps the old file), so a stale Navidrome DB row doesn't
     # survive alongside the new one if the filename ever ends up differing.
+    kept = {}
     if delete_existing_remote and ssh_cfg:
         remote_path = f"{ssh_cfg['music_path']}/{sanitize(album)}/{filename}.flac"
+        # Keep the old file's place in its album: a replacement used to come
+        # back without a track number (showing as track 0, first in the album).
+        kept = _read_remote_album_tags(ssh_cfg, remote_path)
+        if kept:
+            with job_lock:
+                jobs[tmp_job_id]["log"].append(f"↺ Keeping album tags of the old file: {kept}")
         rm_cmd = _ssh_cmd(ssh_cfg, f"rm -f -- {shlex.quote(remote_path)}")
         result = subprocess.run(rm_cmd, capture_output=True, text=True, timeout=15)
         with job_lock:
@@ -6738,7 +6745,9 @@ def _download_and_replace_track(artist, title, album, album_artist, duration_ms,
     source_url = extract_resolved_url(stdout) or url
     genre = lookup_genre(artist)
     fix_tags(flac_path, title, artist, album, album_artist=album_artist,
-             source_url=source_url, genre=genre)
+             source_url=source_url, genre=genre,
+             track_number=kept.get("tracknumber"), disc_number=kept.get("discnumber"),
+             spotify_album_id=kept.get("spotify_album_id"), isrc=kept.get("isrc"))
     new_album, flac_path = maybe_correct_album(
         flac_path, title, artist, album, playlist_name, source_url, local_dir, album_artist=album_artist)
 
@@ -6762,6 +6771,30 @@ def _download_and_replace_track(artist, title, album, album_artist, duration_ms,
     if wrong_reason:
         message += f" — note: {wrong_reason}, kept because you pasted this link"
     return {"success": True, "message": message}
+
+_READ_ALBUM_TAGS_SCRIPT = r"""
+import json, sys
+from mutagen import File
+t = File(sys.argv[1])
+out = {}
+if t is not None and t.tags is not None:
+    for k in ("tracknumber", "discnumber", "spotify_album_id", "isrc"):
+        v = (t.tags.get(k) or [""])[0]
+        if v:
+            out[k] = str(v).split("/")[0].strip() if k in ("tracknumber", "discnumber") else str(v)
+print(json.dumps(out))
+"""
+
+def _read_remote_album_tags(ssh_cfg, remote_path):
+    """Track/disc number, Spotify album ID and ISRC of a file on the
+    Navidrome host ({} if it's missing or unreadable)."""
+    cmd = _ssh_cmd(ssh_cfg, f"python3 -c {shlex.quote(_READ_ALBUM_TAGS_SCRIPT)} {shlex.quote(remote_path)}")
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        return json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 and r.stdout.strip() else {}
+    except Exception as e:
+        print(f"[flag-wrong] reading tags of '{remote_path}' failed: {e}", file=sys.stderr)
+        return {}
 
 def _trust_pasted_track(artist, title):
     """A track replaced from a hand-pasted link isn't checked by Verify

@@ -6667,6 +6667,9 @@ def _download_and_replace_track(artist, title, album, album_artist, duration_ms,
     it just turned out to be the wrong audio, e.g. a title collision with a
     different song). Returns a plain dict, ready to jsonify."""
     album = album or "Unknown Album"
+    # Only add the song to a playlist the caller named; a plain replace used to
+    # collect every song in a separate "Manual Downloads" playlist.
+    sync_playlist = bool(playlist_name)
     playlist_name = playlist_name or "Manual Downloads"
     local_dir = os.path.join(DOWNLOAD_DIR, sanitize(playlist_name))
     album_dir = os.path.join(local_dir, sanitize(album))
@@ -6756,7 +6759,8 @@ def _download_and_replace_track(artist, title, album, album_artist, duration_ms,
         retried_track = {"id": None, "name": title, "artist": artist, "album": new_album,
                           "album_artist": album_artist, "duration_ms": duration_ms,
                           "image": None, "source_url": source_url}
-        batch_upload_and_cleanup(local_dir, ssh_cfg, nd_cfg, playlist_name, [retried_track], tmp_job_id)
+        batch_upload_and_cleanup(local_dir, ssh_cfg, nd_cfg, playlist_name, [retried_track], tmp_job_id,
+                                 sync_playlist=sync_playlist)
         synced_to_navidrome = True
 
     clear_failed_track(artist, title)

@@ -98,6 +98,7 @@ API_KEY_SCOPES = {
         ("POST", "/discover/run"),
         ("POST", "/discover/feedback"),
         ("POST", "/track/flag-wrong"),
+        ("GET", "/search/lyrics"),
     },
     "full": None,  # None = every route
 }
@@ -8479,6 +8480,217 @@ def discover_feedback():
         return jsonify({"ok": True, "removed": discover_reject(key, user, {song_id})})
     nd_subsonic("star" if action == "keep" else "unstar", cfg=nd_user_config(user), id=song_id)
     return jsonify({"ok": True})
+
+
+# ─── Lyrics search ────────────────────────────────────────────────────────────
+# Search the library by a line of lyrics (LunaDrome's search bar). None of the
+# files carry lyrics and Navidrome's search doesn't look inside them, so this
+# keeps its own index: each library song's lyrics fetched once from LRCLIB (by
+# Navidrome song id), checked again after 30 days when nothing was found.
+# Filled in the background, a song every ~2 seconds (LRCLIB rate-limits), so a
+# big library takes a few hours the first time.
+
+import math, unicodedata
+
+LYRICS_INDEX_FILE = "/root/.ssh/lyrics_index.json"
+LRCLIB_HEADERS = {"User-Agent": "SpotiDrome (https://github.com/Lun-Astra/SpotiDrome)"}
+_lyrics_lock = threading.Lock()
+_lyrics_index = None      # {song_id: {artist, title, album, status, lyrics, checked_at}}
+_lyrics_state = {"running": False, "checked": 0, "todo": 0, "last_run": None}
+
+def load_lyrics_index():
+    global _lyrics_index
+    with _lyrics_lock:
+        if _lyrics_index is None:
+            try:
+                with open(LYRICS_INDEX_FILE) as f:
+                    _lyrics_index = json.load(f)
+            except (FileNotFoundError, ValueError):
+                _lyrics_index = {}
+        return _lyrics_index
+
+def save_lyrics_index():
+    with _lyrics_lock:
+        data = json.dumps(_lyrics_index or {})
+    tmp = LYRICS_INDEX_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(data)
+    os.replace(tmp, LYRICS_INDEX_FILE)
+
+_LYRICS_TITLE_NOISE = re.compile(
+    r"\s*[\(\[][^)\]]*(remaster|official|video|audio|lyric|visuali|4k|hd|explicit|version|edit|mix|cover)[^)\]]*[\)\]]",
+    re.I)
+
+def _lyrics_clean_title(title):
+    t = _LYRICS_TITLE_NOISE.sub("", title or "")
+    t = re.sub(r"\s+-\s+.*(remaster|version|edit|live|mix).*$", "", t, flags=re.I)
+    return t.strip() or (title or "")
+
+def _lyrics_primary_artist(artist):
+    return re.split(r",|\s+feat\.?\s+|\s+ft\.?\s+|\s+&\s+", artist or "", maxsplit=1, flags=re.I)[0].strip()
+
+def _lrclib_lookup(song):
+    """(status, lyrics) for one Navidrome song: "found", "instrumental" or "none".
+    Raises on a network/server error, so the song is simply tried next run."""
+    artist = _lyrics_primary_artist(song.get("artist"))
+    title = _lyrics_clean_title(song.get("title"))
+    duration = song.get("duration") or 0
+    r = http.get("https://lrclib.net/api/get", headers=LRCLIB_HEADERS, timeout=20, params={
+        "artist_name": artist, "track_name": title, "album_name": song.get("album") or "", "duration": duration})
+    if r.status_code == 200:
+        d = r.json() or {}
+        if d.get("plainLyrics"):
+            return "found", d["plainLyrics"]
+        if d.get("instrumental"):
+            return "instrumental", ""
+    elif r.status_code != 404:
+        r.raise_for_status()
+    r = http.get("https://lrclib.net/api/search", headers=LRCLIB_HEADERS, timeout=20,
+                     params={"artist_name": artist, "track_name": title})
+    r.raise_for_status()
+    results = r.json() or []
+    # Closest length first; a different recording of the same song is fine for searching.
+    with_lyrics = sorted((x for x in results if x.get("plainLyrics")),
+                         key=lambda x: abs((x.get("duration") or 0) - duration))
+    if with_lyrics and (not duration or abs((with_lyrics[0].get("duration") or 0) - duration) <= 30):
+        return "found", with_lyrics[0]["plainLyrics"]
+    if any(x.get("instrumental") for x in results):
+        return "instrumental", ""
+    return "none", ""
+
+def _all_library_songs():
+    cfg = load_nd_config()
+    songs, offset = [], 0
+    while cfg:
+        page = nd_subsonic("search3", cfg=cfg, query="", songCount=500, songOffset=offset,
+                           artistCount=0, albumCount=0).get("searchResult3", {}).get("song", [])
+        songs += page
+        offset += len(page)
+        if len(page) < 500:
+            break
+    return songs
+
+def lyrics_index_update():
+    """Fetch lyrics for library songs not in the index yet (or not found 30+ days
+    ago), and forget songs that left the library."""
+    index = load_lyrics_index()
+    songs = _all_library_songs()
+    if not songs:
+        return
+    ids = {s["id"] for s in songs}
+    now = time.time()
+    with _lyrics_lock:
+        for gone in [k for k in index if k not in ids]:
+            del index[gone]
+    todo = [s for s in songs if s["id"] not in index
+            or (index[s["id"]]["status"] == "none" and now - index[s["id"]].get("checked_at", 0) > 30 * 86400)]
+    _lyrics_state.update(running=True, checked=0, todo=len(todo))
+    print(f"[lyrics] {len(todo)} song(s) to look up, {len(index)} indexed", file=sys.stderr)
+    try:
+        for n, song in enumerate(todo, 1):
+            try:
+                status, lyrics = _lrclib_lookup(song)
+            except Exception as e:
+                print(f"[lyrics] {song.get('artist')} - {song.get('title')}: {e}", file=sys.stderr)
+                # Too many requests: wait as long as LRCLIB asks (at least a minute).
+                resp = getattr(e, "response", None)
+                wait = 30
+                if resp is not None and resp.status_code == 429:
+                    try:
+                        wait = max(60, int(resp.headers.get("Retry-After", 60)))
+                    except ValueError:
+                        wait = 60
+                time.sleep(wait)
+                continue
+            with _lyrics_lock:
+                index[song["id"]] = {"artist": song.get("artist") or "", "title": song.get("title") or "",
+                                     "album": song.get("album") or "", "status": status,
+                                     "lyrics": lyrics, "checked_at": now}
+            _lyrics_state["checked"] = n
+            if n % 50 == 0:
+                save_lyrics_index()
+            time.sleep(2)
+    finally:
+        save_lyrics_index()
+        _lyrics_state.update(running=False, last_run=datetime.utcnow().isoformat())
+
+def lyrics_index_loop():
+    time.sleep(120)
+    while True:
+        try:
+            lyrics_index_update()
+        except Exception as e:
+            print(f"[lyrics] update failed: {e}", file=sys.stderr)
+            _lyrics_state["running"] = False
+        time.sleep(6 * 3600)   # new downloads get their lyrics within a few hours
+
+threading.Thread(target=lyrics_index_loop, daemon=True).start()
+
+def _lyrics_words(text):
+    text = unicodedata.normalize("NFKD", text or "").lower()
+    text = "".join(c for c in text if not unicodedata.combining(c) and c not in "'’")
+    return re.findall(r"\w+", text)
+
+_lyrics_df_cache = {"size": -1, "df": {}, "docs": {}}
+
+def _lyrics_doc_words():
+    """Per indexed song its lyric words (joined, and as a set), plus how many songs
+    hold each word; rebuilt when the index changes size."""
+    with _lyrics_lock:
+        entries = {k: v for k, v in (_lyrics_index or {}).items() if v.get("status") == "found"}
+    if _lyrics_df_cache["size"] != len(entries):
+        docs, df = {}, {}
+        for k, v in entries.items():
+            words = _lyrics_words(v.get("lyrics"))
+            docs[k] = (" ".join(words), set(words), v)
+            for w in docs[k][1]:
+                df[w] = df.get(w, 0) + 1
+        _lyrics_df_cache.update(size=len(entries), df=df, docs=docs)
+    return _lyrics_df_cache["docs"], _lyrics_df_cache["df"]
+
+def search_lyrics(query, limit=20):
+    """Songs whose lyrics hold the query: the words in that order first, then songs
+    holding nearly all of it (a line half-remembered or slightly wrong). Rare words
+    weigh more than common ones, so "crawling in my skin" needs "crawling", not
+    just "in my skin"."""
+    q = _lyrics_words(query)
+    if len(q) < 2:
+        return []
+    phrase = " ".join(q)
+    qset = set(q)
+    docs, df = _lyrics_doc_words()
+    n = max(1, len(docs))
+    weight = {w: math.log((n + 1) / (df.get(w, 0) + 0.5)) for w in qset}
+    total = sum(weight.values()) or 1
+    hits = []
+    for song_id, (joined, words, e) in docs.items():
+        if f" {phrase} " in f" {joined} ":
+            score = 2.0
+        else:
+            score = sum(weight[w] for w in qset & words) / total
+            if score < 0.8:
+                continue
+        lines = [l for l in (e.get("lyrics") or "").splitlines() if l.strip()]
+        best_line = max(lines, key=lambda l: sum(weight[w] for w in qset & set(_lyrics_words(l))), default="")
+        hits.append((score, song_id, e, best_line.strip()))
+    hits.sort(key=lambda h: -h[0])
+    return [{"id": sid, "title": e["title"], "artist": e["artist"], "album": e["album"],
+             "line": line, "exact": score >= 2} for score, sid, e, line in hits[:limit]]
+
+@app.route("/search/lyrics")
+def search_lyrics_route():
+    query = (request.args.get("q") or "").strip()
+    try:
+        limit = max(1, min(50, int(request.args.get("limit", 20))))
+    except ValueError:
+        limit = 20
+    load_lyrics_index()
+    with _lyrics_lock:
+        found = sum(1 for v in _lyrics_index.values() if v.get("status") == "found")
+        total = len(_lyrics_index)
+    return jsonify({"results": search_lyrics(query, limit), "indexed": total, "with_lyrics": found,
+                    "updating": _lyrics_state["running"],
+                    "progress": {"checked": _lyrics_state["checked"], "todo": _lyrics_state["todo"]}})
 
 
 if __name__ == "__main__":

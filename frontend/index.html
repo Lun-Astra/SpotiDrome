@@ -353,6 +353,51 @@ input.sd-input[type=number]::-webkit-inner-spin-button,input.sd-input[type=numbe
 .ck-badge{font-size:11px;padding:3px 10px;border-radius:20px;font-weight:500}
 .ck-badge.on{background:rgba(30,215,96,.1);color:#4ade80}
 .ck-badge.off{background:var(--bg3);color:var(--text3)}
+/* Settings: tabs on the left; on a phone a list that opens one section at a time */
+.st-modal{max-width:980px!important;height:min(780px,88vh)}
+.st-wrap{display:flex;flex:1;min-height:0}
+.st-nav{width:240px;flex-shrink:0;padding:14px 10px;border-right:1px solid var(--border);overflow-y:auto}
+.st-search{display:flex;align-items:center;gap:8px;padding:0 12px;margin-bottom:10px;border-radius:var(--r);background:var(--bg3);border:1px solid var(--border);color:var(--text2)}
+.st-search input{flex:1;min-width:0;background:transparent;border:0;outline:none;color:var(--text);font:inherit;font-size:13px;padding:10px 0}
+.st-tab,.st-result{display:flex;align-items:center;gap:8px;width:100%;min-height:42px;padding:6px 12px;margin-bottom:2px;border:0;border-radius:var(--r);background:transparent;color:var(--text2);font:inherit;font-size:13.5px;font-weight:500;text-align:left;cursor:pointer}
+.st-tab:hover,.st-result:hover{background:var(--bg3);color:var(--text)}
+.st-tab.sel{background:var(--bg4);color:var(--text);box-shadow:inset 3px 0 0 var(--nd)}
+.st-tab-name{flex:1}.st-tab-sum,.st-chev{display:none}
+.st-result{flex-direction:column;align-items:flex-start;gap:1px}
+.st-result small{font-size:11px;color:var(--text2);font-weight:400}
+.st-results .st-none{padding:10px 12px;font-size:12px;color:var(--text2)}
+.st-content{flex:1;min-width:0;overflow-y:auto;padding:20px 26px 26px}
+.st-panel{display:none}.st-panel.show{display:block}
+.st-h{font-family:var(--font2);font-size:20px;font-weight:600;margin-bottom:14px}
+.st-card{background:var(--bg3);border:1px solid var(--border);border-radius:12px;padding:2px 16px}
+.st-card>.settings-row{margin:0;padding:12px 0}
+.st-card>.settings-row+.settings-row,.st-card>.settings-row+#ck-edit{border-top:1px solid var(--border)}
+.st-card>.settings-row>div:first-child{flex:1;min-width:0}
+#settings-modal .ck-badge,#settings-modal .ver-badge{white-space:nowrap;flex-shrink:0}
+#api-keys-list .settings-row{padding:8px 0;margin:0!important}
+#api-keys-list .settings-row+.settings-row{border-top:1px solid var(--border)}
+#settings-modal .settings-sub,#settings-modal .field-hint{color:var(--text2)}
+#settings-modal .settings-sec-title{color:var(--text2);margin-bottom:8px}
+.st-flash{animation:stflash 1.6s ease-out}
+@keyframes stflash{from{background:rgba(139,92,246,.25)}to{background:transparent}}
+@media (prefers-reduced-motion:reduce){.st-flash{animation:none;outline:1px solid var(--nd)}}
+.st-back{display:none;background:none;border:0;color:var(--text);font-size:26px;line-height:1;padding:0 10px 0 0;cursor:pointer}
+@media (max-width:700px){
+  #settings-modal{padding:0}
+  .st-modal{height:100%;max-height:100%!important;border-radius:0}
+  .st-nav{width:100%;border-right:0;padding:12px}
+  .st-content{display:none;padding:16px}
+  .st-wrap.open .st-nav{display:none}
+  .st-wrap.open .st-content{display:block}
+  .st-modal.open .st-back{display:block}
+  #st-tabs{background:var(--bg3);border:1px solid var(--border);border-radius:12px;padding:0 4px}
+  .st-tab{display:block;min-height:60px;padding-top:11px;padding-bottom:11px;margin:0;border-radius:0;border-bottom:1px solid var(--border);color:var(--text);box-shadow:none!important;background:transparent!important;position:relative;padding-right:28px}
+  .st-tab:last-child{border-bottom:0}
+  .st-tab-name{display:block;font-size:15px}
+  .st-tab-sum{display:block;margin-top:3px;font-size:12px;font-weight:400;color:var(--text2)}
+  .st-chev{display:block;position:absolute;right:10px;top:50%;transform:translateY(-50%);font-size:20px;color:var(--text2)}
+  .st-modal.open .st-h{display:none}
+}
 .upd-out{display:none;margin-top:8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-size:11px;color:var(--text2);white-space:pre-wrap;max-height:90px;overflow-y:auto;font-family:monospace}
 #app-upd-out{max-height:180px}
 
@@ -495,16 +540,31 @@ input.sd-input[type=number]::-webkit-inner-spin-button,input.sd-input[type=numbe
   </div>
 </div>
 
-<!-- Settings modal -->
+<!-- Settings modal: tabs on the left (on a phone a list that opens one section at a time) -->
 <div class="modal-ov" id="settings-modal">
-  <div class="modal" style="max-width:480px">
+  <div class="modal st-modal">
     <div class="modal-hd">
-      <div class="modal-title">Settings</div>
-      <button class="modal-close" onclick="closeSettingsModal()">✕</button>
+      <button type="button" class="st-back" onclick="stBack()" aria-label="Back to all settings">‹</button>
+      <div class="modal-title" id="st-title">Settings</div>
+      <button class="modal-close" onclick="closeSettingsModal()" aria-label="Close">✕</button>
     </div>
-    <div class="modal-body">
-      <div class="settings-sec">
-        <div class="settings-sec-title">Access</div>
+    <div class="st-wrap" id="st-wrap">
+      <nav class="st-nav">
+        <label class="st-search"><span aria-hidden="true">⌕</span><input id="st-search" type="search" placeholder="Search settings" aria-label="Search settings" oninput="stSearch()" autocomplete="off"></label>
+        <div id="st-tabs">
+        <button type="button" class="st-tab" data-tab="account" onclick="stShow('account')"><span class="st-tab-name">Account</span><span class="st-tab-sum">Login, Spotify, API keys</span><span class="st-chev" aria-hidden="true">›</span></button>
+        <button type="button" class="st-tab" data-tab="discover" onclick="stShow('discover')"><span class="st-tab-name">Discover</span><span class="st-tab-sum">Discover Weekly, Daily Discovery</span><span class="st-chev" aria-hidden="true">›</span></button>
+        <button type="button" class="st-tab admin-only" data-tab="downloads" onclick="stShow('downloads')"><span class="st-tab-name">Downloads</span><span class="st-tab-sum">yt-dlp, YouTube cookies</span><span class="st-chev" aria-hidden="true">›</span></button>
+        <button type="button" class="st-tab admin-only" data-tab="library" onclick="stShow('library')"><span class="st-tab-name">Library tools</span><span class="st-tab-sum">Check and fix the library</span><span class="st-chev" aria-hidden="true">›</span></button>
+        <button type="button" class="st-tab admin-only" data-tab="about" onclick="stShow('about')"><span class="st-tab-name">About and updates</span><span class="st-tab-sum">Version and updates</span><span class="st-chev" aria-hidden="true">›</span></button>
+        </div>
+        <div id="st-results" class="st-results"></div>
+      </nav>
+      <div class="st-content" id="st-content">
+      <section class="st-panel" data-tab="account">
+        <h2 class="st-h">Account</h2>
+        <div class="settings-sec-title">Sign-in</div>
+        <div class="st-card">
         <div class="settings-row">
           <div><div class="settings-label">Logged in as <span id="session-user">…</span></div><div class="settings-sub"><span id="session-role">Navidrome login</span> · stays logged in for 30 days on this browser</div></div>
           <button class="btn btn-ghost" onclick="sdLogout()" style="flex-shrink:0">Log out</button>
@@ -513,10 +573,11 @@ input.sd-input[type=number]::-webkit-inner-spin-button,input.sd-input[type=numbe
           <div><div class="settings-label">Spotify</div><div class="settings-sub">Connect a different Spotify account</div></div>
           <button class="btn btn-ghost" onclick="disconnectSpotify()" style="flex-shrink:0">Switch account</button>
         </div>
+        </div>
         <div class="admin-only">
-        <div class="settings-label" style="margin:10px 0 6px">API keys</div>
+        <div class="settings-sec-title" style="margin-top:20px">API keys</div>
         <div class="settings-sub" style="margin-bottom:8px">For apps like LunaDrome. Send the key as <code>Authorization: Bearer &lt;key&gt;</code>. A <b>LunaDrome</b> key can only search, download from YT Music and follow its jobs; <b>Full access</b> can do everything except manage keys.</div>
-        <div id="api-keys-list" class="settings-sub" style="margin-bottom:8px">…</div>
+        <div class="st-card" style="padding:6px 16px 12px"><div id="api-keys-list" class="settings-sub" style="margin-bottom:10px">…</div>
         <div id="api-key-new" style="display:none;margin-bottom:10px;padding:10px;border:1px solid rgba(30,215,96,.3);border-radius:var(--r);background:rgba(30,215,96,.06)">
           <div class="settings-sub" style="margin-bottom:6px;color:var(--text)">Copy this key now — it won't be shown again:</div>
           <div style="display:flex;gap:6px;align-items:center">
@@ -533,10 +594,11 @@ input.sd-input[type=number]::-webkit-inner-spin-button,input.sd-input[type=numbe
           <button class="btn btn-primary" onclick="createApiKey()" style="flex-shrink:0">+ Create key</button>
         </div>
         </div>
-      </div>
-      <div style="height:1px;background:var(--border);margin:4px 0"></div>
-      <div class="settings-sec" style="margin-top:12px">
-        <div class="settings-sec-title">Discover</div>
+        </div>
+      </section>
+
+      <section class="st-panel" data-tab="discover">
+        <h2 class="st-h">Discover</h2>
         <div class="settings-sub" style="margin-bottom:10px">Playlists of songs you don't have yet, picked from what you play most. They live in a separate <b>Discover</b> library in Navidrome until you decide to keep them.</div>
         <div class="dsc-card" id="dsc-row-weekly">
           <div class="dsc-card-top">
@@ -591,10 +653,98 @@ input.sd-input[type=number]::-webkit-inner-spin-button,input.sd-input[type=numbe
         </details>
         <input type="hidden" id="dsc-weekday" value="0">
         <div class="settings-sub" id="dsc-msg" style="text-align:right;min-height:14px;margin-top:4px"></div>
-      </div>
+      </section>
 
-      <div class="settings-sec" style="margin-top:12px">
-        <div class="settings-sec-title">SpotiDrome</div>
+      <section class="st-panel" data-tab="downloads">
+        <h2 class="st-h">Downloads</h2>
+        <div class="settings-sec-title">yt-dlp</div>
+        <div class="st-card">
+        <div class="settings-row">
+          <div><div class="settings-label">Current version</div><div class="settings-sub">Used for all downloads</div></div>
+          <span class="ver-badge" id="ytdlp-version">…</span>
+        </div>
+        <div class="settings-row">
+          <div><div class="settings-label">Update yt-dlp</div><div class="settings-sub">Fix broken YouTube downloads</div></div>
+          <button class="btn btn-ghost" id="btn-upd-ytdlp" onclick="updateYtdlp()">↑ Update</button>
+        </div>
+        <div class="upd-out" id="ytdlp-upd-out"></div>
+        </div>
+        <div class="settings-sec-title" style="margin-top:20px">YouTube cookies</div>
+        <div class="st-card">
+        <div class="settings-row">
+          <div><div class="settings-label">Cookie status</div><div class="settings-sub">Reduces rate limiting. Export them from music.youtube.com with the “Get cookies.txt LOCALLY” browser extension</div></div>
+          <span class="ck-badge off" id="ck-badge">Not set</span>
+          <button class="btn btn-ghost" style="flex-shrink:0" onclick="stToggleCookies()">Paste cookies…</button>
+        </div>
+        <div id="ck-edit" style="display:none;padding:4px 0 14px">
+          <div class="field">
+            <label for="ck-content">Netscape cookie file</label>
+            <textarea id="ck-content" placeholder="# Netscape HTTP Cookie File&#10;.youtube.com	TRUE	/	FALSE	..."></textarea>
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
+            <button class="btn btn-ghost" onclick="deleteCookies()">Remove cookies</button>
+            <button class="btn btn-primary" onclick="saveCookies()">Save cookies</button>
+          </div>
+        </div>
+        </div>
+      </section>
+
+      <section class="st-panel" data-tab="library">
+        <h2 class="st-h">Library tools</h2>
+        <div class="settings-sec-title">Check and review</div>
+        <div class="st-card">
+        <div class="settings-row">
+          <div><div class="settings-label">Failed downloads</div><div class="settings-sub">Tracks that couldn't be found or downloaded · <span class="dot" id="failed-dot" style="display:inline-block;margin-left:2px;vertical-align:middle"></span> <span id="failed-pill-label">…</span></div></div>
+          <a class="btn btn-nd" href="/failed.html" style="flex-shrink:0;text-decoration:none">⚠ Review</a>
+        </div>
+        <div class="settings-row">
+          <div title="Re-checks every track's recorded source against its own tags: catches a title collision with a different artist, or a wrong-content download, even for tracks downloaded before those checks existed. Runs as a background scan (can take a while for a large library)"><div class="settings-label">Mismatched tracks</div><div class="settings-sub">Tracks whose audio may not match their tags</div></div>
+          <a class="btn btn-nd" href="/mismatched-tracks.html" style="flex-shrink:0;text-decoration:none">🔍 Review</a>
+        </div>
+        <div class="settings-row">
+          <div title="Tracks over 15 minutes (usually a Let's Play episode, a full album rip or a DJ mix) plus tracks stuck at 0:00 (a duration Navidrome couldn't read, often a corrupt download). Whitelist or remove and blocklist each one"><div class="settings-label">Long and broken-duration tracks</div><div class="settings-sub">Over 15 minutes, or stuck at 0:00</div></div>
+          <a class="btn btn-nd" href="/long-tracks.html" style="flex-shrink:0;text-decoration:none">⏱ Review</a>
+        </div>
+        </div>
+        <div class="settings-sec-title" style="margin-top:20px">Fix tags and files</div>
+        <div class="st-card">
+        <div class="settings-row">
+          <div title="Rewrite every track's genre from Spotify (falls back to YouTube). Tags only, nothing is downloaded again"><div class="settings-label">Genres</div><div class="settings-sub">Rewrite every genre from Spotify, tags only</div></div>
+          <button class="btn btn-nd" id="btn-relabel-genres" onclick="relabelGenres()" style="flex-shrink:0">🏷 Relabel</button>
+        </div>
+        <div class="settings-row">
+          <div title="Looks up every album without track numbers (Spotify, falling back to YouTube Music) and adds the official track and disc numbers. Only exact album + title matches; never overwrites existing numbers"><div class="settings-label">Track numbers</div><div class="settings-sub">Add missing track and disc numbers so albums play in order</div></div>
+          <button class="btn btn-nd" id="btn-fill-track-numbers" onclick="fillTrackNumbers()" style="flex-shrink:0">🔢 Fill in</button>
+        </div>
+        <div class="settings-row">
+          <div title="Gives every album one square cover on all its tracks: the official one from Spotify, else the YouTube thumbnail with its bars trimmed off. Albums that already have one are skipped; the old pictures are backed up on the Navidrome host"><div class="settings-label">Album art</div><div class="settings-sub">One square cover per album, old pictures backed up</div></div>
+          <button class="btn btn-nd" id="btn-fix-album-art" onclick="fixAlbumArt()" style="flex-shrink:0">🖼 Fix</button>
+        </div>
+        <div class="settings-row">
+          <div title="Songs by several artists show up in Navidrome as one combined artist. This tags each artist separately so every one of them gets the song and album. Only adds tags; the artist text stays as it is. New downloads get this automatically"><div class="settings-label">Combined artists</div><div class="settings-sub">Tag “A, B” songs so each artist gets them</div></div>
+          <button class="btn btn-nd" id="btn-split-artists" onclick="splitArtists()" style="flex-shrink:0">👥 Split</button>
+        </div>
+        <div class="settings-row">
+          <div title="Even out loudness across the whole library to the same target new downloads use"><div class="settings-label">Volume</div><div class="settings-sub">Even out loudness across the library</div></div>
+          <button class="btn btn-nd" id="btn-normalize-volume" onclick="normalizeVolume()" style="flex-shrink:0">🔊 Normalize</button>
+        </div>
+        </div>
+        <div class="settings-sec-title" style="margin-top:20px">Clean up</div>
+        <div class="st-card">
+        <div class="settings-row">
+          <div title="Removes Navidrome library rows left behind by a file that's gone missing from disk. Never deletes a real file, only the stale database row"><div class="settings-label">Broken entries</div><div class="settings-sub">Remove library rows whose file is gone</div></div>
+          <button class="btn btn-nd" id="btn-prune-orphans" onclick="pruneOrphans()" style="flex-shrink:0">🩹 Scan &amp; fix</button>
+        </div>
+        <div class="settings-row">
+          <div title="Finds albums split across Deluxe/Remastered/Anniversary editions and completes every edition in the library by copying tracks in from its siblings. Songs from a single released ahead of the album are copied into that album too. Copies, never moves"><div class="settings-label">Editions</div><div class="settings-sub">Complete Deluxe and Remastered editions from each other</div></div>
+          <button class="btn btn-nd" id="btn-consolidate-editions" onclick="consolidateEditions()" style="flex-shrink:0">🔀 Scan &amp; fix</button>
+        </div>
+        </div>
+      </section>
+
+      <section class="st-panel" data-tab="about">
+        <h2 class="st-h">About and updates</h2>
+        <div class="st-card">
         <div class="settings-row">
           <div><div class="settings-label">Version</div><div class="settings-sub" id="app-upd-sub">Checks GitHub for a newer version</div></div>
           <span class="ver-badge" id="app-version">…</span>
@@ -607,81 +757,8 @@ input.sd-input[type=number]::-webkit-inner-spin-button,input.sd-input[type=numbe
           </div>
         </div>
         <div class="upd-out" id="app-upd-out"></div>
-      </div>
-      <div style="height:1px;background:var(--border);margin:4px 0"></div>
-      <div class="settings-sec" style="margin-top:12px">
-        <div class="settings-sec-title">yt-dlp</div>
-        <div class="settings-row">
-          <div><div class="settings-label">Current version</div><div class="settings-sub">Used for all downloads</div></div>
-          <span class="ver-badge" id="ytdlp-version">…</span>
         </div>
-        <div class="settings-row">
-          <div><div class="settings-label">Update yt-dlp</div><div class="settings-sub">Fix broken YouTube downloads</div></div>
-          <button class="btn btn-ghost" id="btn-upd-ytdlp" onclick="updateYtdlp()">↑ Update</button>
-        </div>
-        <div class="upd-out" id="ytdlp-upd-out"></div>
-      </div>
-      <div style="height:1px;background:var(--border);margin:4px 0"></div>
-      <div class="settings-sec" style="margin-top:12px">
-        <div class="settings-sec-title">YouTube Cookies</div>
-        <div class="settings-row">
-          <div><div class="settings-label">Cookie status</div><div class="settings-sub">Reduces rate limiting</div></div>
-          <span class="ck-badge off" id="ck-badge">Not set</span>
-        </div>
-        <div class="field">
-          <label>Paste Netscape cookie file</label>
-          <textarea id="ck-content" placeholder="# Netscape HTTP Cookie File&#10;.youtube.com	TRUE	/	FALSE	..."></textarea>
-          <div class="field-hint">Export from music.youtube.com using "Get cookies.txt LOCALLY" browser extension.</div>
-        </div>
-        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px">
-          <button class="btn btn-ghost" onclick="deleteCookies()">Remove</button>
-          <button class="btn btn-primary" onclick="saveCookies()">Save Cookies</button>
-        </div>
-      </div>
-      <div style="height:1px;background:var(--border);margin:4px 0"></div>
-      <div class="settings-sec" style="margin-top:12px">
-        <div class="settings-sec-title">Library Maintenance</div>
-        <div class="settings-row">
-          <div><div class="settings-label">Failed Downloads</div><div class="settings-sub">Tracks that couldn't be found or downloaded automatically <span class="dot" id="failed-dot" style="display:inline-block;margin-left:2px;vertical-align:middle"></span> <span id="failed-pill-label">…</span></div></div>
-          <a class="btn btn-nd" href="/failed.html" style="flex-shrink:0;text-decoration:none">⚠ Review</a>
-        </div>
-        <div class="settings-row">
-          <div><div class="settings-label">Relabel Genres</div><div class="settings-sub">Rewrite every track's genre from Spotify (falls back to YouTube) — tags only, nothing re-downloaded</div></div>
-          <button class="btn btn-nd" id="btn-relabel-genres" onclick="relabelGenres()" style="flex-shrink:0">🏷 Relabel</button>
-        </div>
-        <div class="settings-row">
-          <div><div class="settings-label">Fill in Track Numbers</div><div class="settings-sub">Looks up every album without track numbers (Spotify, falling back to YouTube Music) and adds the official track and disc numbers so albums play in order — only exact album + title matches, never overwrites existing numbers</div></div>
-          <button class="btn btn-nd" id="btn-fill-track-numbers" onclick="fillTrackNumbers()" style="flex-shrink:0">🔢 Fill in</button>
-        </div>
-        <div class="settings-row">
-          <div><div class="settings-label">Fix Album Art</div><div class="settings-sub">Gives every album one square cover on all its tracks: the official one from Spotify, else the YouTube thumbnail with its bars trimmed off — albums that already have one are skipped, and the old pictures are backed up on the Navidrome host</div></div>
-          <button class="btn btn-nd" id="btn-fix-album-art" onclick="fixAlbumArt()" style="flex-shrink:0">🖼 Fix</button>
-        </div>
-        <div class="settings-row">
-          <div><div class="settings-label">Split Combined Artists</div><div class="settings-sub">Songs by several artists ("Jeff Williams, Casey Lee Williams") show up in Navidrome as one combined artist — this tags each artist separately so every one of them gets the song and album. Only adds tags; the artist text stays as it is. New downloads get this automatically</div></div>
-          <button class="btn btn-nd" id="btn-split-artists" onclick="splitArtists()" style="flex-shrink:0">👥 Split</button>
-        </div>
-        <div class="settings-row">
-          <div><div class="settings-label">Normalize Volume</div><div class="settings-sub">Even out loudness across the whole library to the same target new downloads use</div></div>
-          <button class="btn btn-nd" id="btn-normalize-volume" onclick="normalizeVolume()" style="flex-shrink:0">🔊 Normalize</button>
-        </div>
-        <div class="settings-row">
-          <div><div class="settings-label">Fix Broken Entries</div><div class="settings-sub">Removes Navidrome library rows left behind by a file that's gone missing from disk — never deletes a real file, only the stale database row for one already gone</div></div>
-          <button class="btn btn-nd" id="btn-prune-orphans" onclick="pruneOrphans()" style="flex-shrink:0">🩹 Scan &amp; Fix</button>
-        </div>
-        <div class="settings-row">
-          <div><div class="settings-label">Consolidate Editions</div><div class="settings-sub">Finds albums split across Deluxe/Remastered/Anniversary editions and completes every edition that's actually in the library by copying tracks in from siblings where needed — e.g. a 22-track Deluxe release that only shows 7 tracks because the rest are still filed under the original album. Songs you got from a single released ahead of the album are copied into that album too. Copies, never moves — the original release stays intact too</div></div>
-          <button class="btn btn-nd" id="btn-consolidate-editions" onclick="consolidateEditions()" style="flex-shrink:0">🔀 Scan &amp; Fix</button>
-        </div>
-        <div class="settings-row">
-          <div><div class="settings-label">Mismatched Tracks</div><div class="settings-sub">Re-checks every track's recorded source against its own tags — catches a title collision with a different artist, or a wrong-content download, even for tracks downloaded before those checks existed. Runs as a background scan (can take a while for a large library)</div></div>
-          <a class="btn btn-nd" href="/mismatched-tracks.html" style="flex-shrink:0;text-decoration:none">🔍 Review</a>
-        </div>
-        <div class="settings-row">
-          <div><div class="settings-label">Long &amp; Broken-Duration Tracks</div><div class="settings-sub">Find tracks over 15 minutes (usually a Let's Play episode, a full album rip, or a DJ mix that slipped past the download-time checks) plus tracks stuck at 0:00 (a duration Navidrome couldn't read — often a corrupt/truncated download) — then whitelist or remove &amp; blocklist each one</div></div>
-          <a class="btn btn-nd" href="/long-tracks.html" style="flex-shrink:0;text-decoration:none">⏱ Review</a>
-        </div>
-      </div>
+      </section>
       </div>
     </div>
   </div>
@@ -1335,7 +1412,59 @@ async function saveSchedule(){
 async function runSyncNow(){await fetch(`${API}/schedule/run`,{method:'POST'});closeScheduleModal();setTimeout(renderJobs,1000);}
 
 // Settings modal
-function openSettingsModal(){loadDiscover();if(IS_ADMIN){checkAppUpdate(false);loadYtdlpVersion();loadCookieStatus();loadApiKeys();loadMaintenanceSchedule();}document.getElementById('settings-modal').classList.add('show');}
+function openSettingsModal(){loadDiscover();if(IS_ADMIN){checkAppUpdate(false);loadYtdlpVersion();loadCookieStatus();loadApiKeys();loadMaintenanceSchedule();}
+  let tab='account';try{tab=localStorage.getItem('sdSettingsTab')||tab;}catch(e){}
+  if(!stTabVisible(tab))tab='account';
+  document.getElementById('st-search').value='';stSearch();stShow(tab,true);
+  if(stIsPhone())stBack();
+  document.getElementById('settings-modal').classList.add('show');}
+
+// ─── Settings tabs + search ───────────────────────────────────────────────
+const ST_NAMES={account:'Account',discover:'Discover',downloads:'Downloads',library:'Library tools',about:'About and updates'};
+function stIsPhone(){return window.matchMedia('(max-width:700px)').matches;}
+function stTabVisible(tab){const b=document.querySelector(`.st-tab[data-tab="${tab}"]`);return !!b&&getComputedStyle(b).display!=='none';}
+function stShow(tab,quiet){
+  document.querySelectorAll('#settings-modal .st-tab').forEach(b=>{b.classList.toggle('sel',b.dataset.tab===tab);b.setAttribute('aria-current',b.dataset.tab===tab?'page':'false');});
+  document.querySelectorAll('#settings-modal .st-panel').forEach(p=>p.classList.toggle('show',p.dataset.tab===tab));
+  document.getElementById('st-wrap').classList.add('open');document.querySelector('.st-modal').classList.add('open');
+  if(stIsPhone())document.getElementById('st-title').textContent=ST_NAMES[tab]||'Settings';
+  document.getElementById('st-content').scrollTop=0;
+  try{localStorage.setItem('sdSettingsTab',tab);}catch(e){}
+}
+function stBack(){document.getElementById('st-wrap').classList.remove('open');document.querySelector('.st-modal').classList.remove('open');document.getElementById('st-title').textContent='Settings';}
+// Every row, Discover card and Discover line is a search hit; its label is the name,
+// its hint and tooltip (the long description) are searched too.
+function stItems(){
+  const out=[];
+  document.querySelectorAll('#settings-modal .st-panel').forEach(p=>{
+    if(!stTabVisible(p.dataset.tab))return;
+    p.querySelectorAll('.settings-row,.dsc-card,.dsc-line').forEach(el=>{
+      if(el.closest('#api-keys-list'))return;
+      if(el.closest('.admin-only')&&!IS_ADMIN)return;
+      const lab=el.querySelector('.settings-label');if(!lab)return;
+      const name=lab.textContent.replace(/\s+/g,' ').trim();
+      const tip=[...el.querySelectorAll('[title]')].map(t=>t.title).join(' ');
+      out.push({el,tab:p.dataset.tab,name,text:(el.textContent+' '+tip+' '+ST_NAMES[p.dataset.tab]).toLowerCase()});
+    });
+  });
+  return out;
+}
+let stHits=[];
+function stSearch(){
+  const q=document.getElementById('st-search').value.trim().toLowerCase();
+  const tabs=document.getElementById('st-tabs'),res=document.getElementById('st-results');
+  if(!q){tabs.style.display='';res.innerHTML='';stHits=[];return;}
+  const words=q.split(/\s+/);
+  stHits=stItems().filter(it=>words.every(w=>it.text.includes(w))).slice(0,30);
+  tabs.style.display='none';
+  res.innerHTML=stHits.length?stHits.map((it,i)=>`<button type="button" class="st-result" onclick="stGo(${i})">${esc(it.name)}<small>${esc(ST_NAMES[it.tab])}</small></button>`).join(''):'<div class="st-none">No settings match.</div>';
+}
+function stGo(i){
+  const it=stHits[i];if(!it)return;
+  document.getElementById('st-search').value='';stSearch();stShow(it.tab);
+  it.el.scrollIntoView({block:'center'});it.el.classList.remove('st-flash');void it.el.offsetWidth;it.el.classList.add('st-flash');
+}
+function stToggleCookies(){const e=document.getElementById('ck-edit');e.style.display=e.style.display==='none'?'block':'none';if(e.style.display==='block')document.getElementById('ck-content').focus();}
 
 // ─── Access: API keys ───────────────────────────────────────────────────
 document.addEventListener('sd-session',e=>{document.getElementById('session-user').textContent=e.detail.user||'?';});
@@ -1450,7 +1579,7 @@ async function saveCookies(){
   const v=document.getElementById('ck-content').value.trim();if(!v){alert('Paste cookie file first.');return;}
   const r=await fetch(`${API}/cookies/upload`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({content:v})});
   const d=await r.json();if(d.error){alert('Error: '+d.error);return;}
-  document.getElementById('ck-content').value='';await loadCookieStatus();alert('✓ Cookies saved!');
+  document.getElementById('ck-content').value='';document.getElementById('ck-edit').style.display='none';await loadCookieStatus();alert('✓ Cookies saved!');
 }
 async function deleteCookies(){if(!confirm('Remove cookies?'))return;await fetch(`${API}/cookies/delete`,{method:'DELETE'});await loadCookieStatus();}
 

@@ -242,6 +242,23 @@ header{
 .health-pill.failed{background:rgba(248,113,113,.12);color:#f87171}
 .health-pill.unknown{background:var(--bg4);color:var(--text3)}
 .health-dup-line{padding:10px 16px;border-top:1px solid var(--border);font-size:11px;color:var(--text3)}
+.hl-row{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--border);text-decoration:none;color:inherit;transition:background .1s}
+a.hl-row:hover{background:var(--bg3)}
+.hl-row .pl-meta{color:var(--text2)}
+.hl-num{font-size:12px;font-weight:600;padding:2px 9px;border-radius:20px;background:rgba(248,113,113,.12);color:#f87171;white-space:nowrap;flex-shrink:0}
+.hl-chev{color:var(--text3);font-size:16px;flex-shrink:0}
+.hl-warn{color:var(--amber)}
+.hl-ok{padding:10px 16px;border-bottom:1px solid var(--border);font-size:12px;color:var(--text2)}
+.hl-ok summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px}
+.hl-ok summary::-webkit-details-marker{display:none}
+.hl-ok summary::after{content:'▸';margin-left:auto;color:var(--text3)}
+.hl-ok[open] summary::after{content:'▾'}
+.hl-ok-tick{color:#5af082}
+.hl-ok-list{margin-top:8px;display:grid;gap:4px}
+.hl-ok-list div{display:flex;justify-content:space-between;gap:10px;color:var(--text3)}
+.hl-ok-list span:first-child{color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#health-panel>#health-list>:last-child{border-bottom:none}
+.health-dup-line:empty{display:none}
 
 .prog-bar{height:4px;background:var(--bg4);border-radius:2px;overflow:hidden;margin-bottom:8px}
 .prog-fill{height:100%;border-radius:2px;background:var(--sp);transition:width .4s ease}
@@ -863,11 +880,12 @@ input.sd-input[type=number]::-webkit-inner-spin-button,input.sd-input[type=numbe
         <div class="panel admin-only" id="health-panel" style="margin-top:12px">
           <div class="panel-hd">
             <span class="panel-title">Sync Health</span>
-            <span class="badge" id="health-unknown-badge" title="Tracks tagged &quot;Unknown Album&quot; in Navidrome">—</span>
+            <span class="badge" id="health-badge" title="Playlists that need attention">—</span>
           </div>
           <div id="health-list"><div class="empty" style="padding:14px">Loading…</div></div>
-          <div class="health-dup-line" id="health-dup-line">Duplicate sweep: no run yet</div>
-          <div class="health-dup-line" id="health-title-dup-line">Title/artist dedupe: no run yet</div>
+          <div class="health-dup-line" id="health-unknown-line"></div>
+          <div class="health-dup-line" id="health-dup-line"></div>
+          <div class="health-dup-line" id="health-title-dup-line"></div>
         </div>
       </div>
 
@@ -1339,31 +1357,71 @@ async function syncYtPlaylist(id,name,url){if(!url){alert('No URL stored.');retu
 }
 async function removeYtTracked(id){await fetch(`${API}/tracked/${encodeURIComponent(id)}`,{method:'DELETE'});loadYtTracked();}
 
+const HL_STALE_DAYS=7;
+function hlAgo(iso){
+  if(!iso)return null;
+  const d=new Date(iso+(/Z|[+-]\d\d:?\d\d$/.test(iso)?'':'Z'));if(isNaN(d))return null;
+  const today=new Date();today.setHours(0,0,0,0);const day=new Date(d);day.setHours(0,0,0,0);
+  return Math.round((today-day)/864e5);
+}
+function hlAgoText(n){return n==null?'never synced':n<=0?'synced today':n===1?'synced yesterday':`synced ${n} days ago`;}
 async function loadHealth(){
   try{
-    const r=await fetch(`${API}/health/summary`),d=await r.json();
-    const badge=document.getElementById('health-unknown-badge');
-    badge.textContent=(d.unknown_album_count??'—');
+    const [d,failed]=await Promise.all([
+      fetch(`${API}/health/summary`).then(r=>r.json()),
+      fetch(`${API}/failed`).then(r=>r.ok?r.json():[]).catch(()=>[])]);
+    // Songs still waiting in the failed list, per playlist (retried or dismissed ones are gone from it).
+    const byId={},names={};
+    (failed||[]).forEach(f=>{const k=f.playlist_id||('name:'+(f.playlist_name||'?'));byId[k]=(byId[k]||0)+1;names[k]=f.playlist_name||'Unknown playlist';});
+    const attn=[],fine=[];
+    (d.playlists||[]).forEach(p=>{
+      const nf=byId[p.id]||0;delete byId[p.id];
+      const ago=hlAgo(p.last_synced),stale=ago==null||ago>HL_STALE_DAYS;
+      const row={id:p.id,name:p.name||p.id,nf,ago,stale,dead:p.dead_link_count||0};
+      (nf||stale||row.dead?attn:fine).push(row);
+    });
+    // Failed songs from playlists that aren't tracked any more.
+    // (grouped by name: older entries of one playlist can carry different ids)
+    const gone={};
+    Object.keys(byId).forEach(k=>{const n=names[k];gone[n]=gone[n]||{id:k.startsWith('name:')?'':k,name:n,nf:0,untracked:true,ids:0};gone[n].nf+=byId[k];if(++gone[n].ids>1)gone[n].id='';});
+    Object.values(gone).forEach(g=>attn.push(g));
+    attn.sort((x,y)=>(y.nf-x.nf)||((y.stale?1:0)-(x.stale?1:0)));
+    const badge=document.getElementById('health-badge');
+    badge.textContent=attn.length?`${attn.length} to check`:'all good';
+    badge.title=attn.length?`${attn.length} playlist${attn.length>1?'s':''} need attention`:'Every playlist is fully synced';
     const list=document.getElementById('health-list');
-    if(!d.playlists||!d.playlists.length){
+    if(!attn.length&&!fine.length){
       list.innerHTML='<div class="empty" style="padding:14px">No tracked playlists yet</div>';
     }else{
-      list.innerHTML=d.playlists.map(p=>`<div class="yt-item" style="cursor:default">
-        <div class="pl-info">
-          <div class="pl-name">${esc(p.name||p.id)}</div>
-          <div class="pl-meta">${p.last_synced?new Date(p.last_synced+'Z').toLocaleDateString():'never'}${p.dead_link_count?` · ⚠ ${p.dead_link_count} dead link${p.dead_link_count>1?'s':''}`:''}</div>
-        </div>
-        <span class="health-pill ${p.last_status||'unknown'}">${esc(p.last_status||'unknown')}</span>
-      </div>`).join('');
+      const rowHtml=r=>{
+        const bits=[];
+        if(r.untracked)bits.push('no longer tracked');
+        else bits.push(r.stale?`<span class="hl-warn">⚠ ${r.ago==null?'never synced':`not synced for ${r.ago} days`}</span>`:hlAgoText(r.ago));
+        if(r.dead)bits.push(`<span class="hl-warn">${r.dead} gone from Spotify</span>`);
+        const inner=`<div class="pl-info"><div class="pl-name">${esc(r.name)}</div><div class="pl-meta">${bits.join(' · ')}</div></div>
+          ${r.nf?`<span class="hl-num" title="Songs that couldn't be found or downloaded">${r.nf} not found</span>`:''}`;
+        return r.nf
+          ?`<a class="hl-row" href="/failed.html?pl=${encodeURIComponent(r.id||'')}&name=${encodeURIComponent(r.name)}" title="See which songs weren't found">${inner}<span class="hl-chev">›</span></a>`
+          :`<div class="hl-row">${inner}</div>`;
+      };
+      let html=attn.map(rowHtml).join('');
+      if(fine.length){
+        html+=`<details class="hl-ok"><summary><span class="hl-ok-tick">✓</span> ${attn.length?'':'All '}${fine.length} playlist${fine.length>1?'s':''} fully synced</summary>
+          <div class="hl-ok-list">${fine.map(r=>`<div><span>${esc(r.name)}</span><span>${hlAgoText(r.ago).replace('synced ','')}</span></div>`).join('')}</div></details>`;
+      }
+      list.innerHTML=html;
     }
-    const dr=d.duplicate_report||{};
-    document.getElementById('health-dup-line').textContent = dr.last_run
-      ? `Last duplicate sweep: ${(dr.removed||[]).length} removed · ${new Date(dr.last_run+'Z').toLocaleDateString()}`
-      : 'Duplicate sweep: no run yet';
-    const tdr=d.title_duplicate_report||{};
-    document.getElementById('health-title-dup-line').textContent = tdr.last_run
-      ? `Last title/artist dedupe: ${(tdr.removed||[]).length} removed${tdr.error?` · ⚠ ${esc(tdr.error)}`:''} · ${new Date(tdr.last_run+'Z').toLocaleDateString()}`
-      : 'Title/artist dedupe: no run yet';
+    const ua=d.unknown_album_count;
+    document.getElementById('health-unknown-line').textContent=ua?`${ua} song${ua>1?'s':''} tagged “Unknown Album” in Navidrome`:'';
+    // Sweep results only when they did something or went wrong.
+    const sweep=(r,label)=>{
+      if(!r||!r.last_run)return '';
+      const n=(r.removed||[]).length;
+      if(!n&&!r.error)return '';
+      return `${label}: ${n?`${n} removed`:''}${n&&r.error?' · ':''}${r.error?`⚠ ${r.error}`:''} · ${new Date(r.last_run+'Z').toLocaleDateString()}`;
+    };
+    document.getElementById('health-dup-line').textContent=sweep(d.duplicate_report,'Duplicate sweep');
+    document.getElementById('health-title-dup-line').textContent=sweep(d.title_duplicate_report,'Title/artist dedupe');
   }catch(e){}
 }
 

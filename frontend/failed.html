@@ -93,6 +93,7 @@ header{display:flex;align-items:center;justify-content:space-between;padding:20p
   </header>
 
   <div class="page-title">⚠ Failed Downloads <span class="badge count" id="fail-count">—</span></div>
+  <div class="page-sub" id="pl-filter" style="display:none;margin-bottom:6px"></div>
   <div class="page-sub">Tracks that couldn't be found or downloaded automatically. Paste a direct YouTube, YouTube Music, or SoundCloud link to retry one manually.</div>
 
   <div class="panel">
@@ -107,15 +108,21 @@ header{display:flex;align-items:center;justify-content:space-between;padding:20p
 <script>
 const API='/api';
 let refreshTimer=null;
+// ?pl=<playlist id>&name=<name>: show one playlist's failed songs (from the Sync Health panel).
+const _qs=new URLSearchParams(location.search);
+const PL_FILTER=(_qs.get('pl')||_qs.get('name'))?{id:_qs.get('pl')||'',name:_qs.get('name')||''}:null;
+if(PL_FILTER){const el=document.getElementById('pl-filter');el.style.display='';
+  el.innerHTML=`Showing only <b>${esc(PL_FILTER.name||PL_FILTER.id)}</b> · <a href="/failed.html" style="color:var(--nd,#a78bfa)">show all playlists</a>`;}
 
 async function loadFailed(){
   if(anyInputFocused())return; // don't clobber someone mid-paste
   try{
-    const r=await fetch(`${API}/failed`),items=await r.json();
+    const r=await fetch(`${API}/failed`),all=await r.json();
+    const items=PL_FILTER?all.filter(it=>PL_FILTER.id?it.playlist_id===PL_FILTER.id:it.playlist_name===PL_FILTER.name):all;
     document.getElementById('fail-count').textContent=items.length;
     const list=document.getElementById('fail-list');
     if(!items.length){
-      list.innerHTML='<div class="empty"><div class="empty-icon">🎉</div>Nothing failed — everything downloaded fine.</div>';
+      list.innerHTML=`<div class="empty"><div class="empty-icon">🎉</div>Nothing failed${PL_FILTER?" in this playlist":""} — everything downloaded fine.</div>`;
       return;
     }
     list.innerHTML=items.map(it=>`<div class="fail-item" data-key="${escA(it.key)}">
@@ -179,7 +186,7 @@ async function dismissFailed(key){
 function updateCountAfterRemoval(){
   const remaining=document.querySelectorAll('.fail-item').length;
   document.getElementById('fail-count').textContent=remaining;
-  if(!remaining)document.getElementById('fail-list').innerHTML='<div class="empty"><div class="empty-icon">🎉</div>Nothing failed — everything downloaded fine.</div>';
+  if(!remaining)document.getElementById('fail-list').innerHTML=`<div class="empty"><div class="empty-icon">🎉</div>Nothing failed${PL_FILTER?" in this playlist":""} — everything downloaded fine.</div>`;
 }
 
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}

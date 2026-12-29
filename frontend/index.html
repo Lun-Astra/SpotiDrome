@@ -226,6 +226,9 @@ header{
 
 /* ── Jobs panel ─────────────────────────────────────────────────────── */
 .job-card{padding:14px 16px;border-bottom:1px solid var(--border)}
+.jobs-more{display:flex;gap:8px;justify-content:center;padding:10px 16px;border-top:1px solid var(--border)}
+.jobs-more:empty{display:none}
+.jobs-more .btn{padding:6px 12px;font-size:11px}
 .job-hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
 .job-name{font-family:var(--font2);font-size:13px;font-weight:600}
 .job-status{font-size:10px;padding:3px 10px;border-radius:20px;font-weight:600;text-transform:uppercase;letter-spacing:.3px}
@@ -899,6 +902,7 @@ input.sd-input[type=number]::-webkit-inner-spin-button,input.sd-input[type=numbe
               <div class="tracks-meta" id="selected-meta"></div>
             </div>
             <div class="tracks-actions">
+              <button class="btn btn-ghost" id="btn-untrack" style="display:none" onclick="stopAutoSync()" title="Stop syncing this playlist automatically">⏸ Stop auto-sync</button>
               <button class="btn btn-ghost" id="btn-refresh">↺</button>
               <button class="btn btn-primary" id="btn-download" disabled>↓ Download All</button>
             </div>
@@ -917,9 +921,11 @@ input.sd-input[type=number]::-webkit-inner-spin-button,input.sd-input[type=numbe
         <div class="panel">
           <div class="panel-hd">
             <span class="panel-title">Download Jobs</span>
-            <span class="badge" id="jobs-count">0</span>
+            <span class="badge" id="jobs-count" style="margin-left:8px">0</span>
+            <button class="btn btn-ghost" id="jobs-clear" style="margin-left:auto;padding:5px 10px;font-size:11px;display:none" onclick="clearFinishedJobs()" title="Remove finished jobs from this list">Clear finished</button>
           </div>
           <div id="jobs-list"><div class="empty"><div class="empty-icon">↓</div>No downloads yet</div></div>
+          <div class="jobs-more" id="jobs-more"></div>
         </div>
       </div>
     </div>
@@ -1023,7 +1029,7 @@ async function loadSourceNdAlbums(){
 }
 
 async function selectSourceAlbum(id,name){
-  currentSource='navidrome';selectedPlaylist=null;selectedSourceAlbum={id,name};allTracks=[];
+  currentSource='navidrome';selectedPlaylist=null;selectedSourceAlbum={id,name};allTracks=[];showUntrack(null);
   document.querySelectorAll('.pl-item').forEach(el=>el.classList.remove('active'));
   document.querySelector(`[data-src-id="${id}"]`)?.classList.add('active');
   const panel=document.getElementById('tracks-panel');
@@ -1097,6 +1103,7 @@ async function loadPlaylists(){
   }
   document.getElementById('playlist-count').textContent=pls.length;
   if(!pls.length){list.innerHTML='<div class="empty">No playlists found</div>';return;}
+  PL_TRACKED={};pls.forEach(p=>{if(p.tracked)PL_TRACKED[p.id]=true;});
   list.innerHTML=pls.map(p=>`<div class="pl-item" data-id="${p.id}" onclick="selectPlaylist('${p.id}','${escA(p.name)}')">
     <div class="pl-thumb">${p.image?`<img src="${p.image}" loading="lazy">`:'♪'}</div>
     <div class="pl-info"><div class="pl-name">${esc(p.name)}</div><div class="pl-meta">${p.tracks} tracks · ${esc(p.owner)}</div></div>
@@ -1104,9 +1111,27 @@ async function loadPlaylists(){
   </div>`).join('');
 }
 
+let PL_TRACKED={};
+async function stopAutoSync(){
+  const pl=selectedPlaylist;if(!pl)return;
+  if(!confirm(`Stop auto-syncing "${pl.name}"?\n\nSongs already downloaded stay in Navidrome. Downloading the playlist again turns auto-sync back on.`))return;
+  const btn=document.getElementById('btn-untrack');btn.disabled=true;
+  try{
+    // The tracked list is keyed by playlist id, or "<user>:<id>" for other users.
+    const t=await fetch(`${API}/tracked`).then(r=>r.json());
+    const keys=Object.keys(t).filter(k=>k===pl.id||(t[k].id||'')===pl.id||k.endsWith(':'+pl.id));
+    for(const k of keys)await fetch(`${API}/tracked/${encodeURIComponent(k)}`,{method:'DELETE'});
+    delete PL_TRACKED[pl.id];
+    document.querySelector(`.pl-item[data-id="${pl.id}"] .pl-tracked`)?.remove();
+    btn.style.display='none';
+    if(typeof loadHealth==='function'&&IS_ADMIN)loadHealth();
+  }catch(e){alert('Could not stop auto-sync: '+e.message);}
+  btn.disabled=false;
+}
+function showUntrack(id){document.getElementById('btn-untrack').style.display=id&&PL_TRACKED[id]?'':'none';}
 async function selectPlaylist(id,name){
   currentSource='spotify';selectedSourceAlbum=null;
-  selectedPlaylist={id,name};allTracks=[];
+  selectedPlaylist={id,name};allTracks=[];showUntrack(id);
   document.querySelectorAll('.pl-item').forEach(el=>el.classList.remove('active'));
   document.querySelector(`[data-id="${id}"]`)?.classList.add('active');
   const panel=document.getElementById('tracks-panel');
@@ -1266,10 +1291,19 @@ async function renderJobs(){
   const r=await fetch(`${API}/jobs`),jobs=await r.json();
   const hash=JSON.stringify(jobs.map(j=>[j.id,j.status,j.current,j.downloaded,j.failed,j.current_track,j.log_count??(j.log||[]).length,j.cancel_requested]));
   if(hash===_lastJobsHash)return;_lastJobsHash=hash;
-  document.getElementById('jobs-count').textContent=jobs.length;
-  const list=document.getElementById('jobs-list');
+  const list=document.getElementById('jobs-list'),more=document.getElementById('jobs-more');
+  // Running jobs first, then the newest finished ones; older ones behind "Show older".
+  const byNew=[...jobs].sort((a,b)=>jobMs(b.id)-jobMs(a.id));
+  const active=byNew.filter(j=>JOB_ACTIVE.includes(j.status)),done=byNew.filter(j=>!JOB_ACTIVE.includes(j.status));
+  const shownDone=_jobsShowAll?done:done.slice(0,JOBS_SHOWN);
+  const visible=[...active,...shownDone];
+  document.getElementById('jobs-count').textContent=active.length?`${active.length} running`:jobs.length;
+  document.getElementById('jobs-clear').style.display=done.length?'':'none';
+  const hidden=done.length-shownDone.length;
+  more.innerHTML=hidden>0?`<button class="btn btn-ghost" onclick="_jobsShowAll=true;_lastJobsHash=null;renderJobs()">Show ${hidden} older</button>`
+    :(_jobsShowAll&&done.length>JOBS_SHOWN?`<button class="btn btn-ghost" onclick="_jobsShowAll=false;_lastJobsHash=null;renderJobs()">Show fewer</button>`:'');
   if(!jobs.length){list.innerHTML='<div class="empty"><div class="empty-icon">↓</div>No downloads yet</div>';return;}
-  list.innerHTML=[...jobs].reverse().map(job=>{
+  list.innerHTML=visible.map(job=>{
     const pct=job.total>0?Math.round(job.current/job.total*100):0;
     const sc=job.status==='scanning',up=job.status==='uploading';
     const logHtml=(job.log||[]).slice(-25).map(l=>{
@@ -1295,6 +1329,12 @@ async function renderJobs(){
 }
 
 async function skipTrack(id){await fetch(`${API}/jobs/${id}/skip`,{method:'POST'});}
+const JOB_ACTIVE=['pending','running','scanning','uploading'],JOBS_SHOWN=5;let _jobsShowAll=false;
+function jobMs(id){const t=String(id).split('_').pop();return /^\d+$/.test(t)?+t:0;}
+async function clearFinishedJobs(){
+  if(!confirm('Remove all finished jobs from the list? Running jobs stay.'))return;
+  await fetch(`${API}/jobs/clear`,{method:'POST'});_jobsShowAll=false;_lastJobsHash=null;renderJobs();
+}
 async function cancelJob(id){await fetch(`${API}/jobs/${id}/cancel`,{method:'POST'});_lastJobsHash=null;renderJobs();}
 
 // YT Music

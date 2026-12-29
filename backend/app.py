@@ -446,6 +446,31 @@ def _mark_stale_jobs_interrupted():
 
 _mark_stale_jobs_interrupted()
 
+ACTIVE_JOB_STATES = ("pending", "running", "scanning", "uploading")
+JOB_KEEP_DAYS = 14
+JOB_KEEP_MAX = 40
+
+def _job_ms(job_id):
+    """Every job id ends in its start time in ms (job_<ms>, auto_<ms>, ...)."""
+    tail = str(job_id).rsplit("_", 1)[-1]
+    return int(tail) if tail.isdigit() else 0
+
+def prune_jobs():
+    """The history used to grow forever (700+ jobs, a 33 MB jobs.json that every
+    save rewrote). Keep running jobs, and of the finished ones the newest
+    JOB_KEEP_MAX from the last JOB_KEEP_DAYS days. Call with job_lock held
+    (or before any worker thread exists). Returns how many were removed."""
+    cutoff = (time.time() - JOB_KEEP_DAYS * 86400) * 1000
+    finished = sorted((k for k, j in jobs.items() if j.get("status") not in ACTIVE_JOB_STATES),
+                      key=_job_ms, reverse=True)
+    drop = [k for i, k in enumerate(finished) if i >= JOB_KEEP_MAX or _job_ms(k) < cutoff]
+    for k in drop:
+        jobs.pop(k, None)
+    return len(drop)
+
+if prune_jobs():
+    save_jobs()
+
 # ─── Tracked playlists ────────────────────────────────────────────────────────
 
 def load_tracked():
@@ -4520,10 +4545,24 @@ def list_jobs():
     # Admins see every job (the library ones too); other users their own.
     admin, user = is_admin(), current_user()
     with job_lock:
+        if prune_jobs():
+            save_jobs()
         summary = [{**job, "log": job.get("log", [])[-25:],
                     "log_count": len(job.get("log", []))}
                    for job in jobs.values() if admin or owns(job.get("owner"), user)]
     return jsonify(summary)
+
+@app.route("/jobs/clear", methods=["POST"])
+def clear_finished_jobs():
+    """Removes finished jobs from the history (admins: all of them; others: their own)."""
+    admin, user = is_admin(), current_user()
+    with job_lock:
+        drop = [k for k, j in jobs.items() if j.get("status") not in ACTIVE_JOB_STATES
+                and (admin or owns(j.get("owner"), user))]
+        for k in drop:
+            jobs.pop(k, None)
+        save_jobs()
+    return jsonify({"status": "ok", "removed": len(drop)})
 
 def _visible_job(job_id):
     with job_lock:
